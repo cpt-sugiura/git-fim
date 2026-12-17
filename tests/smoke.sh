@@ -4,7 +4,7 @@ base=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/monitor" "$tmp/target"
-cp "$base"/*.sh "$tmp/monitor/"
+cp "$base"/*.sh "$base/scan.py" "$tmp/monitor/"
 git -C "$tmp/target" init -q
 printf 'original\n' > "$tmp/target/app.php"
 git -C "$tmp/target" add .
@@ -47,6 +47,25 @@ rm "$tmp/target/extra.php"
 ./check.sh
 rm "$tmp/target/app.php"
 expect_alert
-git -C "$tmp/target" restore app.php
+git -C "$tmp/target" checkout -- app.php
 ./check.sh
-echo 'Smoke test passed'
+git -C "$tmp/target" update-index --assume-unchanged app.php
+printf 'hidden change\n' > "$tmp/target/app.php"
+expect_alert
+git -C "$tmp/target" update-index --no-assume-unchanged app.php
+git -C "$tmp/target" checkout -- app.php
+./check.sh
+printf 'MAX_FILES=1\n' >> .env
+rc=0
+./check.sh || rc=$?
+[[ $rc == 2 ]]
+sed -i '$d' .env
+printf 'MAX_FILE_SIZE_MB=1\n' >> .env
+truncate -s 2M "$tmp/target/large.bin"
+rc=0
+./check.sh || rc=$?
+[[ $rc == 2 ]]
+rm "$tmp/target/large.bin"
+sed -i '$d' .env
+./check.sh
+echo 'Smoke test passed' 

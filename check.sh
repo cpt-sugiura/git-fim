@@ -2,10 +2,12 @@
 source "$(dirname -- "${BASH_SOURCE[0]}")/common.sh"
 if [[ ! -f state/baseline ]]; then
     message='Baseline missing'; code=2
-elif [[ $(head -n 1 state/baseline) != $'FORMAT\t2' ]]; then
+elif [[ -L state/baseline || $(stat -c %s state/baseline) -gt $((MAX_TEMP_SIZE_MB * 1048576 / 4)) ]]; then
+    message='Baseline invalid or exceeds size limit'; code=2
+elif [[ $(head -n 1 state/baseline) != $'FORMAT\t3' ]]; then
     message='Baseline format changed: run init.sh --update after verification'; code=2
 elif ! snapshot "$TMP/current"; then
-    message='Snapshot failed: target unavailable or unreadable'; code=2
+    message='Scan failed: resource limit, timeout, unreadable target or Git error (see stderr)'; code=2
 elif [[ ! -s $TMP/git-issues ]] && cmp -s state/baseline "$TMP/current"; then
     if [[ -f state/alert ]]; then
         if [[ $NOTIFY_RECOVERY == true ]]; then
@@ -16,12 +18,12 @@ elif [[ ! -s $TMP/git-issues ]] && cmp -s state/baseline "$TMP/current"; then
     exit 0
 else
     rc=0
-    diff -u -- state/baseline "$TMP/current" > "$TMP/diff" || rc=$?
+    (ulimit -f "$((MAX_TEMP_SIZE_MB * 1024 / 4))"; diff -u -- state/baseline "$TMP/current") > "$TMP/diff" || rc=$?
     if [[ $rc != 1 && $rc != 0 ]]; then message='Comparison failed'; code=2
     else
         # Do not transmit file contents or hashes.
-        message=$(awk -F '\t' 'NR>2 && /^[+-]/ {print $1}' "$TMP/diff")
-        message=$(printf '%s\n%s' "$message" "$(cut -f1 "$TMP/git-issues")")
+        message=$(awk -F '\t' 'NR>2 && /^[+-]/ && n++<30 {print $1}' "$TMP/diff")
+        message=$(printf '%s\n%s' "$message" "$(head -c 2500 "$TMP/git-issues")")
         code=1
     fi
 fi
