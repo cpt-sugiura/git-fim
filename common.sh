@@ -48,8 +48,17 @@ snapshot() {
     local -a excludes
     IFS=, read -ra excludes <<< "$EXCLUDE_PATHS"
     for x in "${excludes[@]}"; do
-        [[ -n $x && $x != /* && $x != . && $x != .. && $x != ../* && $x != */../* && $x != *[\*\?\[]* ]] || return 1
+        [[ -n $x && $x != /* && $x != . && $x != .. && $x != ../* && $x != */../* && $x != *[\*\?\[]* ]] || { printf 'Invalid EXCLUDE_PATHS entry: %q\n' "$x" >&2; return 1; }
     done
-    [[ $(df -Pk "$BASE/state" | awk 'END {print $4}') -ge $((MIN_FREE_DISK_MB * 1024)) ]] || return 1
-    timeout -k 5 "$MAX_RUNTIME_SECONDS" nice -n 19 ionice -c 3 python3 "$BASE/scan.py" "$TARGET_DIR" "$out" "$TMP/git-issues" "$EXCLUDE_PATHS" "$MAX_FILES" "$((MAX_TOTAL_READ_MB * 1048576))" "$((MAX_FILE_SIZE_MB * 1048576))" "$((MAX_TEMP_SIZE_MB * 1048576))" "$((MIN_FREE_DISK_MB * 1048576))" "$((MAX_MEMORY_MB * 1048576))"
+    [[ $(df -Pk "$BASE/state" | awk 'END {print $4}') -ge $((MIN_FREE_DISK_MB * 1024)) ]] || { echo "Insufficient free disk space (minimum ${MIN_FREE_DISK_MB} MiB)" >&2; return 1; }
+    local rc=0
+    timeout -k 5 "$MAX_RUNTIME_SECONDS" nice -n 19 ionice -c 3 python3 "$BASE/scan.py" "$TARGET_DIR" "$out" "$TMP/git-issues" "$EXCLUDE_PATHS" "$MAX_FILES" "$((MAX_TOTAL_READ_MB * 1048576))" "$((MAX_FILE_SIZE_MB * 1048576))" "$((MAX_TEMP_SIZE_MB * 1048576))" "$((MIN_FREE_DISK_MB * 1048576))" "$((MAX_MEMORY_MB * 1048576))" || rc=$?
+    if (( rc != 0 )); then
+        case $rc in
+            124) echo "Scan timed out after ${MAX_RUNTIME_SECONDS}s" >&2;;
+            137) echo 'Scan killed (SIGKILL; timeout or external termination possible)' >&2;;
+            *) echo "Scanner exited with status $rc" >&2;;
+        esac
+    fi
+    return "$rc"
 }
